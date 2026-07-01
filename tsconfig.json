@@ -26,5 +26,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
-  }
+  },
+  // 探针/测试脚本是 throwaway 性质,含浏览器侧 DOM 代码,不纳入项目类型检查
+  "exclude": ["scripts/probe/**", "**/*.test.ts", "scripts/probe.ts"]
 }

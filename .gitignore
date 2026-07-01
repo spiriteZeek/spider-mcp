@@ -42,4 +42,5 @@ src/browser/manager.test.ts
 
 # 所有探活/测试脚本统一忽略
 **/probe.ts
+scripts/probe/**
 *.test.ts
