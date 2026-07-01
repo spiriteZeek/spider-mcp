@@ -52,6 +52,10 @@ export const config = {
     viewport: { width: 1440, height: 900 },
     locale: "zh-CN",
     timezoneId: "Asia/Shanghai",
+    /** 真实 Chrome UA(无头下必须覆盖:抖音按 UA 里的 HeadlessChrome 拦截到验证码页) */
+    userAgent:
+      process.env.SPIDER_BROWSER_UA ??
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
     args: [
       "--disable-blink-features=AutomationControlled",
       "--no-default-browser-check",

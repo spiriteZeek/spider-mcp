@@ -9,6 +9,20 @@
 我们的策略是**在浏览器里让页面 JS 自己发请求,我们只 `page.on("response")` 拦截响应取 JSON**。
 → handler 不需要任何签名逻辑,只需匹配响应 URL 的 pathname。
 
+## 无头模式反检测(必须)
+
+抖音会检测无头浏览器并拦到「验证码中间页」(标题即此)。实测泄露点:
+
+| 指纹 | 默认 headless | 修复 |
+|------|------|------|
+| User-Agent 含 `HeadlessChrome` | ✅ 泄露 | 覆盖为真实 Chrome UA(`config.browser.userAgent`) |
+| `window.chrome` 缺失 | ✅ 泄露 | 注入 `window.chrome = { runtime: {} }` |
+| `navigator.webdriver` | 已被 `--disable-blink-features` 处理 | 再注入 `get: () => undefined` 兑底 |
+
+修复已集成进 `BrowserManager`:启动 context 时传真实 UA + `addInitScript(STEALTH_INIT_SCRIPT)`。
+验证:无头下 `getLoginState` 返回已登录昵称、`login` 能拿到二维码,不再进验证码页。
+→ 所有 handler 在有头/无头下行为一致,`http.ts` 线上无头部署可用。
+
 封装一个网络拦截 helper(注册监听 → 等待匹配响应 → finally 移除监听,避免泄漏):
 
 ```ts

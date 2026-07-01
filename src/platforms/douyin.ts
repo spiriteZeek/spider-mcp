@@ -249,7 +249,7 @@ export class DouyinHandler implements PlatformHandler {
 
   /**
    * 探测登录态:导航首页 → 等 profile/self 命中(已登录)。
-   * 拦不到时回退到 cookie 判断(sessionid 存在视为已登录)。
+   * 不使用 cookie 判登录;目前 DOM 信号也不作为登录判据,避免未登录页面误判。
    */
   private async probeLoggedIn(
     page: Page,
@@ -273,12 +273,8 @@ export class DouyinHandler implements PlatformHandler {
     const r = await probe;
     if (r?.loggedIn) return r;
 
-    // 回退:profile/slef 超时(可能网络慢或匿名),用 cookie 兜底
-    const cookies = await page.context().cookies();
-    const hasSession = cookies.some((c) => c.name === "sessionid");
-    return hasSession
-      ? { loggedIn: true, nickname: null }
-      : { loggedIn: false, nickname: null };
+    // profile/self 超时或无有效 user:保守视为未登录,避免 cookie/DOM 误判
+    return { loggedIn: false, nickname: null };
   }
 
   /** 页面上是否存在任一选择器命中的元素 */

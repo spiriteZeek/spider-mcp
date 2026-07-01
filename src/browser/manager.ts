@@ -73,6 +73,18 @@ function logPoolEvent(event: string, detail?: unknown) {
   }
 }
 
+/**
+ * 反检测注入脚本:抹掉无头浏览器的自动化指纹。
+ * 抖音无头探测实测(见 docs/probe-facts.md)按 UA 里的 HeadlessChrome +
+ * window.chrome 缺失拦到「验证码中间页」;补上这些指纹后可正常加载。
+ */
+const STEALTH_INIT_SCRIPT = `
+  Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+  Object.defineProperty(navigator, 'plugins', { get: () => [1,2,3,4,5] });
+  Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN','zh','en'] });
+  if (!window.chrome) window.chrome = { runtime: {} };
+`;
+
 export class BrowserManager {
   private contexts = new Map<string, PoolEntry>();
   private globalLock = new Mutex();
@@ -173,8 +185,11 @@ export class BrowserManager {
         viewport: config.browser.viewport,
         locale: config.browser.locale,
         timezoneId: config.browser.timezoneId,
+        userAgent: config.browser.userAgent,
         args: [...config.browser.args],
       });
+      // 反检测注入(无头下抖音按 HeadlessChrome UA / window.chrome 缺失拦截)
+      await context.addInitScript(STEALTH_INIT_SCRIPT);
       const entry: PoolEntry = {
         context,
         lock: new Mutex(),
