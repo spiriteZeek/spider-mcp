@@ -2,6 +2,7 @@
 
 > 来源:录制真实浏览行为(`scripts/probe/record.ts`)+ 挖掘(`scripts/probe/mine.ts` / `extract.ts`)。
 > 这是 `src/platforms/douyin.ts` 各 handler 的**字段事实来源**。抖音改版后重录重挖即可更新。
+> 口径:本文以 2026-07-01 第三章完成后的多轮有头/无头实测和当前工作区实现为准,不是初始 commit 的旧代码口径。早期关于 cookie 或宽泛 DOM 兜底的登录态判断已被后续实测否定。
 
 ## 核心原则:拦截响应,不构造请求
 
@@ -19,7 +20,7 @@
 | `window.chrome` 缺失 | ✅ 泄露 | 注入 `window.chrome = { runtime: {} }` |
 | `navigator.webdriver` | 已被 `--disable-blink-features` 处理 | 再注入 `get: () => undefined` 兑底 |
 
-修复已集成进 `BrowserManager`:启动 context 时传真实 UA + `addInitScript(STEALTH_INIT_SCRIPT)`。
+当前实现已集成进 `BrowserManager`:启动 context 时传真实 UA + `addInitScript(STEALTH_INIT_SCRIPT)`。
 验证:无头下 `getLoginState` 返回已登录昵称、`login` 能拿到二维码,不再进验证码页。
 → 所有 handler 在有头/无头下行为一致,`http.ts` 线上无头部署可用。
 
@@ -152,6 +153,12 @@ async function awaitResponse<T>(
 2. `page.goto(home)`。
 3. `profile/self` 返回 `status_code === 0` 且有 `user.uid` / `user.sec_uid` → 已登录。
 4. 超时未命中 → 保守视为未登录或需要人工验证;不要用 cookie 直接判 true。
+
+历史纠偏:
+
+- 早期实现/讨论中过 cookie 判定,后续被明确废弃:cookie 只能说明本地 profile 有凭据,不能证明服务端仍接受。
+- 早期实现/讨论中过 `/user/self`、`我的`、`发布视频/图文`、`创作者中心` 等 DOM 兜底,实测会误判新 profile 为已登录。
+- 当前登录态判断应以 `profile/self` 的有效用户响应为强信号;没有强信号时宁可返回未登录或需要人工验证。
 
 ### 3.4 logout
 
