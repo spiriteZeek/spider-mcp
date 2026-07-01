@@ -23,6 +23,20 @@
 验证:无头下 `getLoginState` 返回已登录昵称、`login` 能拿到二维码,不再进验证码页。
 → 所有 handler 在有头/无头下行为一致,`http.ts` 线上无头部署可用。
 
+无头验收时的指纹快照:
+
+```jsonc
+{
+  "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+  "languages": ["zh-CN", "zh", "en"],
+  "plugins": 5,
+  "hasChrome": true
+  // navigator.webdriver 为 undefined(JSON.stringify 时字段被省略)
+}
+```
+
+实测反例:未加 stealth 时,无头打开 `https://www.douyin.com/` 会进入「验证码中间页」,页面文案为「请完成下列验证后继续」,表现为滑块/拼图验证。此时不会出现登录入口,也不会触发二维码接口。
+
 封装一个网络拦截 helper(注册监听 → 等待匹配响应 → finally 移除监听,避免泄漏):
 
 ```ts
@@ -73,7 +87,25 @@ async function awaitResponse<T>(
 | `"confirmed"` | 确认登录成功(cookie 已下发) |
 | 其他 + `error_code != 0` | 失败/过期 |
 
-→ `login()` 不阻塞等待;`getLoginState()` 拦截 `check_qrconnect` 的 `status==="confirmed"` 判定登录成功。
+→ `login()` 不阻塞等待扫码完成,首次只返回二维码。`check_qrconnect` 的 `status==="confirmed"` 只适合确认“刚刚扫码成功”,不作为长期登录态判断。
+
+扫码确认那一次 `check_qrconnect` 响应会下发登录 cookie:
+
+```jsonc
+{
+  "data": {
+    "status": "confirmed",
+    "user_data": {
+      "user_id": 1180254569770521,
+      "screen_name": "用户3186998224882",
+      "sec_user_id": "MS4wLj..."
+    }
+  },
+  "message": "success"
+}
+```
+
+响应 `Set-Cookie` 包含 `sessionid`、`sessionid_ss`、`sid_tt`、`uid_tt`、`uid_tt_ss`、`sid_guard` 等。但这些 cookie **只能说明本地有凭据**,不能说明服务端仍接受该登录态;爬取后 cookie 可能仍在但服务端已风控/失效。
 
 ### 3.3 登录态判据 — `GET https://www.douyin.com/aweme/v1/web/user/profile/self/`
 
@@ -92,12 +124,58 @@ async function awaitResponse<T>(
 }
 ```
 
-→ `getLoginState()`:导航首页 → 拦截 `profile/self` → 命中且有 `user` → `loggedIn: true` + 昵称。
-**兜底判据**:cookie 里是否有 `sessionid` / `sid_tt`(拦截不到接口时用)。
+→ `getLoginState()`:导航首页 → 拦截 `profile/self` → 命中且有 `user.uid` / `user.sec_uid` → `loggedIn: true` + 昵称。
+
+关键实测结论:
+
+- 已登录 profile 重新打开首页时,`profile/self` 连续 3 次均稳定触发,并返回 `status_code: 0` + `user.nickname: "zeek"`。
+- 因此第 3 章实现把 `profile/self` 作为登录态强判据。
+- **不要用 cookie 作为登录态判据**。cookie 容易在爬虫操作后变成“本地存在但服务端无效”,只能用于调试或判断“曾经登录过”。
+- DOM 也不适合作为宽泛强判据。未登录页面也可能出现 `/user/self`、`我的`、`发布视频/图文`、`创作者中心` 等入口,曾实测导致新 profile 被误判为已登录。
+- 如果需要 DOM 兜底,必须使用非常明确的账号信息节点,且不能替代 `profile/self`。
+
+### 3.3.1 登录态误判经验
+
+以下信号不要单独作为 `loggedIn: true`:
+
+| 信号 | 问题 |
+|------|------|
+| `sessionid` / `sid_tt` / `uid_tt` cookie 存在 | cookie 可能已被服务端风控或失效 |
+| `a[href*="/user/self"]` | 未登录页面也可能存在 |
+| `.tab-user_self` / `text=我的` | 导航入口不等于已登录 |
+| `text=发布视频/图文` / `text=创作者中心` | 公共入口,未登录也可能展示 |
+| `text=登录` | 已登录页面上也可能残留登录相关文案,不能反推未登录 |
+
+稳定判定顺序:
+
+1. 注册 `profile/self` response listener。
+2. `page.goto(home)`。
+3. `profile/self` 返回 `status_code === 0` 且有 `user.uid` / `user.sec_uid` → 已登录。
+4. 超时未命中 → 保守视为未登录或需要人工验证;不要用 cookie 直接判 true。
 
 ### 3.4 logout
 
 `browser.deleteProfile("douyin", accountId)` 删 profile 目录清 cookie(已有实现)。
+
+### 3.5 第三章验收事实(2026-07-01)
+
+有头验收:
+
+- 新 profile 调 `login()` 返回 `loggedIn:false` + `data:image/png;base64,...` 二维码。
+- 手机扫码后,同 profile 调 `getLoginState()` 返回 `loggedIn:true` + `account:"zeek"`。
+- 重启进程后,同 profile 仍可通过 `profile/self` 判定已登录。
+- 已登录 profile 再调 `login()` 返回 `loggedIn:true`,不再返回二维码。
+- `logout()` 删除 profile 目录;再次 `getLoginState()` 返回未登录。
+
+无头 + stealth 验收:
+
+- 新 profile 调 `login()` 返回二维码:`qrcodeLength` 约 1098,未进入验证码页。
+- 未扫码 profile 调 `getLoginState()` 返回 `loggedIn:false`。
+- 已登录 profile 调 `getLoginState()` 返回 `loggedIn:true`,昵称 `zeek`。
+- 已登录 profile 调 `login()` 返回 `loggedIn:true`,不返回二维码。
+- `logout()` 在无头下同样删除 profile。
+
+注意:个别有头/无头测试脚本在 `shutdown()` 关闭 Chromium 时可能卡住,但功能结果已经输出。后续若频繁出现,应单独排查 Playwright/Chrome 进程关闭问题,不与登录态判定混淆。
 
 ---
 

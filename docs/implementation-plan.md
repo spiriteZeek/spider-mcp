@@ -190,10 +190,10 @@ async withContext<T>(
 
 1. `this.browser.run("douyin", accountId, async (page) => {...})`
 2. `page.goto(home)`,等待加载
-3. 判断登录态的可靠信号(任选其一组合,实现时实测选最稳的):
-   - Cookie:检查 `sessionid` / `sid_tt` 等关键 cookie 是否存在且有效
-   - DOM:右上角是否出现头像元素(未登录是「登录」按钮)
-   - 接口:`https://www.douyin.com/aweme/v1/web/user/profile/self/` 返回 200
+3. 判断登录态的可靠信号:
+   - 强判据:`https://www.douyin.com/aweme/v1/web/user/profile/self/` 返回 `status_code=0` 且有 `user.uid` / `user.sec_uid`
+   - DOM 只能作为弱兜底,且必须是明确账号信息节点;导航里的「我的」/`/user/self`/「发布视频」等公共入口不能判已登录
+   - **不要用 cookie 判登录**:`sessionid` / `sid_tt` 等可能本地仍存在,但服务端已风控或失效
 4. 取账号昵称:登录态下从 DOM 或接口取 uid/昵称
 5. 返回 `LoginState`
 
